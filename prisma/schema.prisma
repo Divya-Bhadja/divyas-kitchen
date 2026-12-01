@@ -1,0 +1,361 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth.js Models ─────────────────────────────────────────────
+
+model User {
+  id              String    @id @default(cuid())
+  name            String?
+  email           String?   @unique
+  emailVerified   DateTime?
+  image           String?
+
+  // Customer profile fields
+  phone           String?
+  age             Int?
+  hasAllergies    Boolean   @default(false)
+  allergies       String[]  @default([])
+  customAllergies String?
+  fitnessGoal     String?
+  hasTrainer      Boolean   @default(false)
+  trainerName     String?
+  dietPlanDetails String?
+  profileComplete Boolean   @default(false)
+
+  accounts      Account[]
+  sessions      Session[]
+  orders        Order[]
+  subscriptions Subscription[]
+  payments      Payment[]
+  refunds       Refund[]
+  auditLogs     AdminAuditLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Menu ───────────────────────────────────────────────────────
+
+model MenuItem {
+  id            String   @id @default(cuid())
+  name          String
+  slug          String   @unique
+  description   String
+  ingredients   String[]
+  calories      Int      // kcal
+  protein       Float    // grams
+  carbohydrates Float    // grams
+  fats          Float    // grams
+  fiber         Float    // grams
+  allergens     String[] @default([])
+  image         String   @default("/menu/placeholder.jpg")
+  priceInPaise  Int
+  servingSizeMl Int      @default(250)
+  isAvailable   Boolean  @default(true)
+  isArchived    Boolean  @default(false)
+  displayOrder  Int      @default(0)
+
+  orderItems        OrderItem[]
+  subscriptionMeals SubscriptionMeal[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ─── Orders ─────────────────────────────────────────────────────
+
+enum PaymentStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  REFUNDED
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  PREPARING
+  READY
+  DELIVERED
+  CANCELLED
+  REJECTED
+}
+
+model Order {
+  id               String        @id @default(cuid())
+  userId           String
+  servingDate      DateTime      @db.Date
+  totalAmountInPaise Int
+  paymentStatus    PaymentStatus @default(PENDING)
+  orderStatus      OrderStatus   @default(PENDING_PAYMENT)
+  adminNotes       String?
+
+  user     User        @relation(fields: [userId], references: [id])
+  items    OrderItem[]
+  payments Payment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([servingDate])
+  @@index([orderStatus])
+  @@index([paymentStatus])
+}
+
+model OrderItem {
+  id                  String @id @default(cuid())
+  orderId             String
+  menuItemId          String
+  itemNameSnapshot    String
+  unitPriceInPaise    Int
+  quantity            Int
+  servingSizeSnapshot Int
+
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([orderId])
+}
+
+// ─── Subscriptions ──────────────────────────────────────────────
+
+enum SubscriptionStatus {
+  PENDING_PAYMENT
+  ACTIVE
+  PAUSED
+  CANCELLED
+  EXPIRED
+}
+
+enum CycleStatus {
+  UPCOMING
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum MealStatus {
+  SCHEDULED
+  LOCKED
+  SERVED
+  SKIPPED
+  CANCELLED
+}
+
+model Subscription {
+  id     String             @id @default(cuid())
+  userId String
+  status SubscriptionStatus @default(PENDING_PAYMENT)
+
+  user   User               @relation(fields: [userId], references: [id])
+  cycles SubscriptionCycle[]
+
+  createdAt   DateTime  @default(now())
+  cancelledAt DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([status])
+}
+
+model SubscriptionCycle {
+  id               String        @id @default(cuid())
+  subscriptionId   String
+  startDate        DateTime      @db.Date // Monday
+  endDate          DateTime      @db.Date // Saturday
+  weeklyPriceInPaise Int
+  paymentStatus    PaymentStatus @default(PENDING)
+  cycleStatus      CycleStatus   @default(UPCOMING)
+  confirmedAt      DateTime?
+
+  subscription Subscription       @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  meals        SubscriptionMeal[]
+  payments     Payment[]
+  refunds      Refund[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([subscriptionId, startDate])
+  @@index([startDate])
+  @@index([cycleStatus])
+  @@index([paymentStatus])
+}
+
+model SubscriptionMeal {
+  id                       String     @id @default(cuid())
+  cycleId                  String
+  servingDate              DateTime   @db.Date
+  menuItemId               String
+  itemNameSnapshot         String
+  unitPriceSnapshotInPaise Int
+  servingSizeSnapshot      Int
+  mealStatus               MealStatus @default(SCHEDULED)
+
+  cycle    SubscriptionCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  menuItem MenuItem         @relation(fields: [menuItemId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([cycleId, servingDate])
+  @@index([servingDate])
+  @@index([mealStatus])
+}
+
+// ─── Payments ───────────────────────────────────────────────────
+
+model Payment {
+  id                    String   @id @default(cuid())
+  userId                String
+  orderId               String?
+  subscriptionCycleId   String?
+  amountInPaise         Int
+  paymentMethod         String   @default("UPI")
+  status                PaymentStatus @default(PENDING)
+  verifiedBy            String?
+  verifiedAt            DateTime?
+  transactionReference  String?
+
+  user              User               @relation(fields: [userId], references: [id])
+  order             Order?             @relation(fields: [orderId], references: [id])
+  subscriptionCycle SubscriptionCycle?  @relation(fields: [subscriptionCycleId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([orderId])
+  @@index([subscriptionCycleId])
+  @@index([status])
+}
+
+// ─── Capacity ───────────────────────────────────────────────────
+
+model DailyCapacity {
+  id             String   @id @default(cuid())
+  servingDate    DateTime @unique @db.Date
+  maxBowls       Int
+  overrideReason String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model CapacityOverride {
+  id              String   @id @default(cuid())
+  servingDate     DateTime @db.Date
+  additionalBowls Int
+  reason          String
+  adminUserId     String
+
+  createdAt DateTime @default(now())
+
+  @@index([servingDate])
+}
+
+// ─── Refunds ────────────────────────────────────────────────────
+
+enum RefundStatus {
+  PENDING
+  APPROVED
+  COMPLETED
+  REJECTED
+}
+
+model Refund {
+  id                    String       @id @default(cuid())
+  subscriptionCycleId   String
+  userId                String
+  unusedMeals           Int
+  refundAmountInPaise   Int
+  status                RefundStatus @default(PENDING)
+  transactionReference  String?
+  verifiedBy            String?
+  completedAt           DateTime?
+
+  subscriptionCycle SubscriptionCycle @relation(fields: [subscriptionCycleId], references: [id])
+  user              User              @relation(fields: [userId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([status])
+}
+
+// ─── Admin Audit Log ────────────────────────────────────────────
+
+model AdminAuditLog {
+  id         String   @id @default(cuid())
+  adminEmail String
+  action     String
+  entityType String
+  entityId   String?
+  details    String?  @db.Text
+
+  admin User? @relation(fields: [adminEmail], references: [email])
+
+  createdAt DateTime @default(now())
+
+  @@index([adminEmail])
+  @@index([entityType])
+  @@index([createdAt])
+}
+
+// ─── App Settings ───────────────────────────────────────────────
+
+model AppSetting {
+  id    String @id @default(cuid())
+  key   String @unique
+  value String @db.Text
+
+  updatedAt DateTime @updatedAt
+}
